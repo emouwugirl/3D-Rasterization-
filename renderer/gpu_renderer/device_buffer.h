@@ -8,21 +8,25 @@
 
 namespace rasty::gpu {
 
-// GPU memory
-// allocates memory, copies results back, and automatically frees the allocation
+// Retains CUDA allocation capacity between frames.
 template <typename T>
 class DeviceBuffer {
   static_assert(std::is_trivially_copyable_v<T>);
 
  public:
-  explicit DeviceBuffer(std::size_t count) : count_(count) {
+  DeviceBuffer() = default;
+
+  void resize(std::size_t count) {
     if (count > std::numeric_limits<std::size_t>::max() / sizeof(T))
       throw std::length_error("GPU buffer is too large");
-    if (count != 0) {
+    if (count > capacity_) {
       void* allocation = nullptr;
       check_cuda(cudaMalloc(&allocation, count * sizeof(T)), "Allocate GPU buffer");
+      if (data_) cudaFree(data_);
       data_ = static_cast<T*>(allocation);
+      capacity_ = count;
     }
+    count_ = count;
   }
 
   ~DeviceBuffer() {
@@ -32,7 +36,7 @@ class DeviceBuffer {
   DeviceBuffer(const DeviceBuffer&) = delete;
   DeviceBuffer& operator=(const DeviceBuffer&) = delete;
 
-  T* data() const { return data_; }
+  T* data() const { return count_ == 0 ? nullptr : data_; }
 
   // Source must contain at least count elements
   void upload(const T* source) {
@@ -48,6 +52,7 @@ class DeviceBuffer {
 
  private:
   T* data_ = nullptr;
+  std::size_t capacity_ = 0;
   std::size_t count_ = 0;
 };
 

@@ -190,8 +190,11 @@ class RastyWindow(Tk):
         # PhotoImage reads binary PPM (P6) using the RGB bytes without alpha.
         start = time.perf_counter()
         ppm = f"P6 {width} {height} 255 ".encode() + frame[:, :, :3].tobytes()
-        self._photo = PhotoImage(width=width, height=height, data=ppm, format="PPM")
-        self.canvas.itemconfigure(self._image_item, image=self._photo)
+        if self._photo is None or (self._photo.width(), self._photo.height()) != (width, height):
+            self._photo = PhotoImage(width=width, height=height, data=ppm, format="PPM")
+            self.canvas.itemconfigure(self._image_item, image=self._photo)
+        else:
+            self._photo.configure(data=ppm, format="PPM")
         display_ms = (time.perf_counter() - start) * 1000.0
 
         timing = f"GPU · {width}×{height} · render {stats['total_ms']:.2f} ms"

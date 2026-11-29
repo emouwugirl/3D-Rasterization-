@@ -143,7 +143,7 @@ class GpuViewer : public ViewerModel {
     {
       py::gil_scoped_release release;
       const auto start = std::chrono::steady_clock::now();
-      frame = renderer_.render(*mesh, render_settings);
+      frame = renderer_.render_cached(mesh, render_settings);
       total_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
     }
     py::dict stats;

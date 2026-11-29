@@ -1,18 +1,51 @@
 #include "gpu_renderer.h"
 
 #include <cmath>
+#include <map>
+#include <mutex>
 #include <stdexcept>
 
 #include "device_buffer.h"
 #include "rasty/bin_format.hpp"
-#include "clear.h"
 #include "transform.h"
 #include "raster.h"
 #include "shade.h"
 
 namespace rasty {
 
+struct GpuRenderer::Scratch {
+  struct DeviceBuffers {
+    gpu::DeviceBuffer<std::uint32_t> pixels;
+    gpu::DeviceBuffer<unsigned long long> visibility;
+    gpu::DeviceBuffer<Vec3f> positions;
+    gpu::DeviceBuffer<Vec3f> normals;
+    gpu::DeviceBuffer<Vec3f> colors;
+    gpu::DeviceBuffer<Triangle> triangles;
+    gpu::DeviceBuffer<pipeline::ScreenVertex> vertices;
+    gpu::DeviceBuffer<math::Vec3f> world_normals;
+    std::weak_ptr<const Mesh> uploaded_mesh;
+  };
+
+  std::mutex mutex;
+  std::map<int, DeviceBuffers> devices;
+};
+
+GpuRenderer::GpuRenderer() : scratch_(std::make_unique<Scratch>()) {}
+
+GpuRenderer::~GpuRenderer() = default;
+
 FrameBuffer GpuRenderer::render(const Mesh& mesh, const RenderSettings& settings) const {
+  return render_frame(mesh, settings, {});
+}
+
+FrameBuffer GpuRenderer::render_cached(const std::shared_ptr<const Mesh>& mesh,
+                                       const RenderSettings& settings) const {
+  if (!mesh) throw std::invalid_argument("GpuRenderer: missing mesh");
+  return render_frame(*mesh, settings, mesh);
+}
+
+FrameBuffer GpuRenderer::render_frame(const Mesh& mesh, const RenderSettings& settings,
+                                      const std::shared_ptr<const Mesh>& cache_key) const {
   if (settings.width > 16384 || settings.height > 16384) // limit pulled from cpu renderer
     throw std::invalid_argument("GpuRenderer: image sides are limited to 16384 pixels");
   FrameBuffer frame{settings.width, settings.height, {}};
@@ -26,8 +59,31 @@ FrameBuffer GpuRenderer::render(const Mesh& mesh, const RenderSettings& settings
 
   const std::size_t count = std::size_t(frame.width) * frame.height;
   frame.rgba.resize(count);
-  gpu::DeviceBuffer<std::uint32_t> pixels(count);
-  gpu::clear(pixels.data(), count, math::to_rgba8(color));
+
+  std::lock_guard lock(scratch_->mutex);
+  int device = 0;
+  gpu::check_cuda(cudaGetDevice(&device), "Get current CUDA device");
+  auto& buffers = scratch_->devices[device];
+
+  const std::size_t vertex_count = mesh.vertex_count();
+  const std::size_t triangle_count = mesh.triangle_count();
+  buffers.pixels.resize(count);
+  buffers.visibility.resize(count);
+  buffers.vertices.resize(vertex_count);
+  buffers.world_normals.resize(vertex_count);
+
+  const bool upload_mesh = !cache_key || buffers.uploaded_mesh.lock() != cache_key;
+  if (upload_mesh) {
+    buffers.uploaded_mesh.reset();
+    buffers.positions.resize(vertex_count);
+    buffers.normals.resize(vertex_count);
+    buffers.colors.resize(mesh.colors.size());
+    buffers.triangles.resize(triangle_count);
+    buffers.positions.upload(mesh.positions.data());
+    buffers.normals.upload(mesh.normals.data());
+    buffers.colors.upload(mesh.colors.data());
+    buffers.triangles.upload(mesh.triangles.data());
+  }
 
   // prepare the matrices for all the vertices
   auto constants = pipeline::make_frame_constants(
@@ -38,32 +94,18 @@ FrameBuffer GpuRenderer::render(const Mesh& mesh, const RenderSettings& settings
   constants.ambient = settings.ambient;
   constants.diffuse = settings.diffuse;
 
-  // upload cpu to gpu the pos and normals inputs
-  const std::size_t vertex_count = mesh.vertex_count();
-  gpu::DeviceBuffer<rasty::Vec3f> positions(vertex_count);
-  gpu::DeviceBuffer<rasty::Vec3f> normals(vertex_count);
-  positions.upload(mesh.positions.data());
-  normals.upload(mesh.normals.data());
+  gpu::check_cuda(cudaMemset(buffers.visibility.data(), 0xff, count * sizeof(unsigned long long)),
+                  "Clear visibility buffer");
+  gpu::transform(constants, buffers.positions.data(), buffers.normals.data(), vertex_count,
+                 buffers.vertices.data(), buffers.world_normals.data());
+  gpu::raster(constants, buffers.vertices.data(), buffers.triangles.data(), triangle_count,
+              buffers.visibility.data());
+  // Shading writes every output pixel, including the background.
+  gpu::shade(constants, buffers.visibility.data(), buffers.triangles.data(), buffers.vertices.data(),
+             buffers.world_normals.data(), buffers.colors.data(), buffers.pixels.data());
 
-  // outputs
-  gpu::DeviceBuffer<pipeline::ScreenVertex> vertices(vertex_count);
-  gpu::DeviceBuffer<math::Vec3f> world_normals(vertex_count);
-  gpu::transform(constants, positions.data(), normals.data(), vertex_count, vertices.data(), world_normals.data());
-
-  gpu::DeviceBuffer<Triangle> triangles(mesh.triangle_count());
-  triangles.upload(mesh.triangles.data());
-  gpu::DeviceBuffer<unsigned long long> visibility(count);
-
-  gpu::check_cuda(cudaMemset(visibility.data(), 0xff, count * sizeof(unsigned long long)), "clearing the visibility buffer");
-
-  gpu::raster(constants, vertices.data(), triangles.data(), mesh.triangle_count(), visibility.data());
-
-  gpu::DeviceBuffer<rasty::Vec3f> colors(mesh.colors.size());
-  colors.upload(mesh.colors.data());
-
-  gpu::shade(constants, visibility.data(), triangles.data(), vertices.data(), world_normals.data(), colors.data(), pixels.data());
-
-  pixels.download(frame.rgba.data());
+  buffers.pixels.download(frame.rgba.data());
+  if (upload_mesh) buffers.uploaded_mesh = cache_key;
   return frame;
 }
 
