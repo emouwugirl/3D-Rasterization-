@@ -3,7 +3,7 @@
 import statistics
 import time
 from pathlib import Path
-from tkinter import BooleanVar, Canvas, Event, PhotoImage, StringVar, Tk, filedialog, ttk
+from tkinter import Canvas, Event, PhotoImage, StringVar, Tk, filedialog, ttk
 from typing import Literal
 
 from .. import _native
@@ -28,7 +28,6 @@ class RastyWindow(Tk):
         self.selected_renderer = "cpu"
 
         self.active_renderer: _native.CpuRenderer | _native.GpuRenderer | None = None
-        self.all_cores = BooleanVar(value=True)
         self.model_text = StringVar()
         self.timing_text = StringVar()
         self.benchmark_text = StringVar()
@@ -85,10 +84,6 @@ class RastyWindow(Tk):
         bar = ttk.Frame(self.scene, padding=8)
         bar.grid(row=0, column=0, sticky="ew")
         ttk.Button(bar, text="Back", command=self._show_settings).pack(side="left")
-        self.thread_control = ttk.Checkbutton(
-            bar, text="All CPU cores", variable=self.all_cores, command=self._threads_changed
-        )
-        self.thread_control.pack(side="left", padx=(12, 0))
         ttk.Button(bar, text="Time 1920×1080", command=self._time_1080p).pack(
             side="left", padx=(12, 0)
         )
@@ -147,7 +142,7 @@ class RastyWindow(Tk):
             if renderer_name == "gpu":
                 renderer = _native.GpuRenderer()
             else:
-                renderer = _native.CpuRenderer(threads=0 if self.all_cores.get() else 1)
+                renderer = _native.CpuRenderer()
             info = renderer.load(str(path))
         except Exception as exc:  # ConvertError, MeshError, OSError, ...
             self.error.set(f"Could not open {path.name} with {renderer_name.upper()}: {exc}")
@@ -155,7 +150,6 @@ class RastyWindow(Tk):
         self.active_renderer = renderer
         self.selected_obj = path
         self.selected_renderer = renderer_name
-        self.thread_control.state(["disabled"] if renderer_name == "gpu" else ["!disabled"])
         self.model_text.set(
             f"{path.name} · {info['triangle_count']:,} triangles · "
             f"loaded in {info['load_seconds']:.2f} s"
@@ -248,15 +242,6 @@ class RastyWindow(Tk):
     def _reset_view(self) -> None:
         self.yaw, self.pitch, self.distance = DEFAULT_YAW, DEFAULT_PITCH, DEFAULT_DISTANCE
         self._request_render()
-
-    def _threads_changed(self) -> None:
-        if self.selected_obj is None or self.selected_renderer != "cpu":
-            return
-        if self._load_model(self.selected_obj, "cpu"):
-            self.benchmark_text.set("")
-            self._request_render()
-        else:
-            self.timing_text.set(self.error.get())
 
     def _start_drag(self, event: Event) -> None:
         self._drag_from = (event.x, event.y)

@@ -13,10 +13,9 @@ in `renderer/common/pipeline.h` as four plain loops:
 Raster only keeps one 64-bit key per pixel, `depth << 32 | triangle id`, and keeps the smallest one.
 Shading happens afterwards, once per pixel, for the winning triangle.
 
-Each loop is split into pieces that a small thread pool (`thread_pool.h`) hands out to threads.
-Two threads can draw over the same pixel, so the depth test is an atomic minimum (`DepthTest`, the CPU
-version of CUDA's `atomicMin`). The smallest key wins in any order, so the image is the same for any
-number of threads (`SameImageForAnyThreadCount` checks this).
+Every stage runs on the thread that called `render()`. The depth test is a regular minimum because
+only one thread writes the visibility buffer at a time. `CpuRendererOptions::threads` is retained for
+source compatibility but ignored; `threads()` and the reported stats always say 1.
 
 Triangles that reach behind the camera, or more than 8192 pixels off screen, are clipped first
 (`clip_triangle()`). Shading gets its weights from the clip-space corners (`clip_barycentric()`), so
@@ -47,14 +46,14 @@ build/cpu-release/renderer/cpu_renderer/cpu_renderer_tests
 build/cpu-release/renderer/cpu_renderer/cpu_bench --frames 10 model.obj other.ply
 ```
 
-`cpu_bench` options: `--width` and `--height` (default 1920 x 1080), `--frames`, `--threads` (0 = all
-cores), and `--ppm DIR` to save each image. Times are medians.
+`cpu_bench` options: `--width` and `--height` (default 1920 x 1080), `--frames`, and `--ppm DIR` to
+save each image. Rendering always uses one thread. Times are medians.
 
 ## From Python
 
 ```python
 from rasty import _native
-renderer = _native.CpuRenderer(threads=0)  # 0 = one thread per core
+renderer = _native.CpuRenderer()           # CPU rendering is single-threaded
 renderer.load("teapot.obj")                # OBJ or PLY, converted in memory by obj2bin
 frame, stats = renderer.render(900, 600, yaw=0.6, pitch=0.25, distance=3.0)
 # frame: numpy uint8 array (600, 900, 4) in RGBA order

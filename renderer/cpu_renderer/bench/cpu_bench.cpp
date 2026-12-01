@@ -1,6 +1,6 @@
 // cpu_bench: times the CPU renderer on one or more models and prints a table of per-stage times.
 //
-//   cpu_bench [--width 1920] [--height 1080] [--frames 10] [--threads 0] [--ppm DIR] model.obj|ply ...
+//   cpu_bench [--width 1920] [--height 1080] [--frames 10] [--ppm DIR] model.obj|ply ...
 //
 // Each model is converted in memory (as the GUI does), drawn once to warm up, then drawn --frames times
 // with the same orbit camera. Times are medians over those frames. --ppm writes each model's image.
@@ -50,7 +50,7 @@ bool write_ppm(const std::string& path, const rasty::FrameBuffer& frame) {
 
 int usage() {
   std::fprintf(stderr,
-               "usage: cpu_bench [--width W] [--height H] [--frames N] [--threads T] [--ppm DIR] model...\n");
+               "usage: cpu_bench [--width W] [--height H] [--frames N] [--ppm DIR] model...\n");
   return 2;
 }
 
@@ -59,7 +59,6 @@ int usage() {
 int main(int argc, char** argv) {
   std::uint32_t width = 1920, height = 1080;
   int frames = 10;
-  unsigned threads = 0;
   std::string ppm_dir;
   std::vector<std::string> models;
   for (int i = 1; i < argc; ++i) {
@@ -68,16 +67,13 @@ int main(int argc, char** argv) {
     if (a == "--width" && has_value) width = static_cast<std::uint32_t>(std::atoi(argv[++i]));
     else if (a == "--height" && has_value) height = static_cast<std::uint32_t>(std::atoi(argv[++i]));
     else if (a == "--frames" && has_value) frames = std::max(1, std::atoi(argv[++i]));
-    else if (a == "--threads" && has_value) threads = static_cast<unsigned>(std::atoi(argv[++i]));
     else if (a == "--ppm" && has_value) ppm_dir = argv[++i];
     else if (!a.empty() && a[0] == '-') return usage();
     else models.push_back(a);
   }
   if (models.empty() || width == 0 || height == 0) return usage();
 
-  rasty::CpuRendererOptions options;
-  options.threads = threads;
-  const rasty::CpuRenderer renderer(options);
+  const rasty::CpuRenderer renderer;
   std::printf("CPU renderer, %u thread%s, %ux%u, median of %d frames\n\n", renderer.threads(),
               renderer.threads() == 1 ? "" : "s", width, height, frames);
   std::printf("%-22s %10s %9s | %7s %7s %8s %7s | %8s %7s | %9s\n", "model", "triangles", "load s", "clear",

@@ -1,12 +1,9 @@
-# The CPU renderer: the shared pipeline.h stages run in plain loops, spread over a small thread pool.
-add_library(cpu_renderer STATIC
-  cpu_renderer.cpp
-  thread_pool.cpp)
+# The CPU renderer runs the shared pipeline stages sequentially on the calling thread.
+add_library(cpu_renderer STATIC cpu_renderer.cpp)
 target_include_directories(cpu_renderer PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}
   ${CMAKE_SOURCE_DIR}/obj2bin/include)  # rasty::Mesh, the type render() takes
-find_package(Threads REQUIRED)
-target_link_libraries(cpu_renderer PUBLIC renderer_api Threads::Threads)
+target_link_libraries(cpu_renderer PUBLIC renderer_api)
 set_target_properties(cpu_renderer PROPERTIES POSITION_INDEPENDENT_CODE ON)  # linked into _native
 
 # No fused multiply-add, so the CPU computes the same floats the GPU build will with --fmad=false.

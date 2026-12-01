@@ -5,9 +5,8 @@
 //   raster  for every triangle  setup_triangle(), then raster_triangle() right away
 //   shade   for every pixel     shade_sample() for the triangle that won the pixel
 //
-// Each loop is split across a thread pool. Two threads can draw over the same pixel, so the depth test
-// is an atomic minimum. The smallest key wins no matter the order, so the image is the same for any
-// number of threads.
+// All stages run sequentially on the calling thread. The depth test is a regular minimum because only
+// one thread rasterizes at a time.
 #pragma once
 
 #include <cstdint>
@@ -18,10 +17,8 @@
 
 namespace rasty {
 
-class ThreadPool;
-
 struct CpuRendererOptions {
-  unsigned threads = 0;         // 0 = one per CPU core, 1 = single-threaded
+  unsigned threads = 1;         // retained for source compatibility; rendering always uses one thread
   bool cull_back_faces = true;  // skip triangles facing away from the camera
   math::Vec3f albedo = math::vec3(0.8f, 0.8f, 0.8f);  // color for meshes without vertex colors
 };
@@ -60,7 +57,6 @@ class CpuRenderer final : public Renderer {
   struct Scratch;
 
   CpuRendererOptions options_;
-  std::unique_ptr<ThreadPool> pool_;
   std::unique_ptr<Scratch> scratch_;
 };
 
